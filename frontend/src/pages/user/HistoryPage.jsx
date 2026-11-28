@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Trash2 } from 'lucide-react'
 import { deleteGeneration, fetchHistory } from '../../services/generationService'
 import { getErrorMessage } from '../../utils/apiError'
+import AudioPlayer from '../../components/audio/AudioPlayer'
 
 const STATUS = {
   PENDING: { label: 'Waiting', style: 'bg-slate-100 text-slate-700' },
@@ -33,6 +34,7 @@ export default function HistoryPage() {
   const [error, setError] = useState('')
   const [deletingId, setDeletingId] = useState(null)
   const [reload, setReload] = useState(0)
+  const [activeId, setActiveId] = useState(null)
 
   useEffect(() => {
     let cancelled = false
@@ -92,7 +94,7 @@ export default function HistoryPage() {
       </div>
 
       <p className="text-sm text-slate-500">
-        Play and download are coming in a later update. Your audio is already saved.
+        Download comes in a later update. Your audio is already saved.
       </p>
 
       {error && (
@@ -117,6 +119,7 @@ export default function HistoryPage() {
                     {g.voice_name} - {g.language} - {formatDate(g.created_at)}
                     {formatDuration(g.duration_sec)}
                   </p>
+                  {g.has_audio && <AudioPlayer generationId={g.id} activeId={activeId} onActivate={setActiveId} />}
                   {g.status === 'FAILED' && g.error_message && (
                     <p className="text-xs text-red-600">{g.error_message}</p>
                   )}

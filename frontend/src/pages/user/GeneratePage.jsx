@@ -3,6 +3,7 @@ import { Sparkles } from 'lucide-react'
 import { createGeneration } from '../../services/generationService'
 import { listVoices } from '../../services/voiceService'
 import { useGenerations } from '../../hooks/useGenerations'
+import AudioPlayer from '../../components/audio/AudioPlayer'
 import { getErrorMessage } from '../../utils/apiError'
 
 const MAX_CHARS = 200 // same as the server (TTS_MAX_TEXT_CHARS)
@@ -22,7 +23,7 @@ const STATUS = {
   COMPLETED: {
     badge: 'Ready',
     style: 'bg-green-100 text-green-700',
-    note: 'Audio is ready. Listening and download come in a later update.',
+    note: 'Audio is ready.',
   },
   FAILED: { badge: 'Failed', style: 'bg-red-100 text-red-700', note: '' },
 }
@@ -37,6 +38,7 @@ export default function GeneratePage() {
   const [submitting, setSubmitting] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  const [activeId, setActiveId] = useState(null)
 
   useEffect(() => {
     let cancelled = false
@@ -155,6 +157,7 @@ export default function GeneratePage() {
                 <div className="min-w-0">
                   <p className="truncate text-sm text-slate-900">{g.text_preview}</p>
                   <p className="text-xs text-slate-500">{g.voice_name} - {g.language}</p>
+                  {g.status === 'COMPLETED' && <AudioPlayer generationId={g.id} activeId={activeId} onActivate={setActiveId} />}
                   {note && (
                     <p className={`text-xs ${g.status === 'FAILED' ? 'text-red-600' : 'text-slate-500'}`}>
                       {note}

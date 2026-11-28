@@ -23,3 +23,8 @@ export async function fetchHistory({ page = 1, status = '' } = {}) {
 export async function deleteGeneration(id) {
   await api.delete(`/generations/${id}/`)
 }
+
+export async function getAudioUrl(id) {
+  const res = await api.get(`/generations/${id}/audio-url/`)
+  return res.data.data // { url, expires_in }
+}
