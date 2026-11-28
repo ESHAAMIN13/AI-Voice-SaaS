@@ -228,3 +228,6 @@ GENERATED_AUDIO_SAMPLE_RATE = 24000
 GENERATED_AUDIO_MAX_BYTES = 20 * 1024 * 1024
 
 GENERATION_HISTORY_PAGE_SIZE = 20  # fixed on the server, the client cannot change it
+
+GENERATION_AUDIO_URL_SECONDS = 300  # playback link lifetime (PL-3)
+REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]["audio_url"] = "120/hour"  # PL-5

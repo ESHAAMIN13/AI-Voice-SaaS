@@ -1,5 +1,6 @@
 from django.urls import path
 
+from .audio_views import GenerationAudioUrlView
 from .views import (
     GenerationDetailView,
     GenerationHistoryView,
@@ -13,5 +14,10 @@ urlpatterns = [
     path("generations/<uuid:pk>/", GenerationDetailView.as_view(), name="generation-detail"),
     path(
         "generations/<uuid:pk>/status/", GenerationStatusView.as_view(), name="generation-status"
+    ),
+    path(
+        "generations/<uuid:pk>/audio-url/",
+        GenerationAudioUrlView.as_view(),
+        name="generation-audio-url",
     ),
 ]
