@@ -54,3 +54,10 @@ job is queued). `get_engine()` is the single place that picks the engine.
 
 Measured through the service: about 61 s for a short English sentence, still far slower than
 real time. Output WAV is 32-bit float; it is converted to 16-bit in Phase 30.
+## Voice cloning check (Phase 32, subjective, by listening)
+
+- With different reference recordings the generated voice changes accordingly, so the model
+  does follow the reference. Reported by the project owner after listening to the stored files.
+- NOT measured: how close the result is to the real speaker, and whether the end of the audio
+  is cut off (the engine logs "forcing EOS token" on every short run).
+- Playback uses a short-lived signed link. The storage server answers range requests with 206; seeking in the browser player was not checked yet.
