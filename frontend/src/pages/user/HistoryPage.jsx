@@ -94,7 +94,7 @@ export default function HistoryPage() {
       </div>
 
       <p className="text-sm text-slate-500">
-        Download comes in a later update. Your audio is already saved.
+        Your audio is saved. Use Play to listen or Download to keep a copy.
       </p>
 
       {error && (

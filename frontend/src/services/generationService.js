@@ -28,3 +28,8 @@ export async function getAudioUrl(id) {
   const res = await api.get(`/generations/${id}/audio-url/`)
   return res.data.data // { url, expires_in }
 }
+
+export async function getDownloadUrl(id) {
+  const res = await api.get(`/generations/${id}/download-url/`)
+  return res.data.data // { url, filename, expires_in }
+}
