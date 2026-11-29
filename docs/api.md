@@ -246,3 +246,16 @@ Delete rules:
 - Usage records are kept (their generation link becomes empty), so history cleanup never
   lowers what a user has already used.
 - Play and download links come in Phases 32 and 33.
+
+### GET /api/generations/{id}/download-url/ (Phase 33)
+Private, owner only. Returns `{ url, filename, expires_in }`: a 5 minute signed link that makes
+the browser SAVE the file (the storage server answers with Content-Disposition: attachment).
+Another user's id, a FAILED generation, or one without audio returns 404. Storage failure returns
+502 without internal details. Limit: 60 per hour per user.
+
+- The file name is built on the server from the stored voice name and the creation date, for
+  example `My-Voice_2026-11-29.wav`. Only A-Z, a-z, 0-9, `-` and `_` are kept, at most 60
+  characters. The client cannot choose the name.
+- A voice name with no Latin letters (for example Urdu) becomes `audio_<date>.wav`.
+- Format: WAV, 16-bit mono 24 kHz. No MP3 yet.
+- The link is created when the user presses Download. It is not stored or logged.
