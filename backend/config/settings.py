@@ -231,3 +231,5 @@ GENERATION_HISTORY_PAGE_SIZE = 20  # fixed on the server, the client cannot chan
 
 GENERATION_AUDIO_URL_SECONDS = 300  # playback link lifetime (PL-3)
 REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]["audio_url"] = "120/hour"  # PL-5
+
+REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]["download_url"] = "60/hour"  # DL-3

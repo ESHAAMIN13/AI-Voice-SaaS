@@ -100,3 +100,11 @@ def download_bytes(bucket, path):
     if res.status_code != 200:
         raise StorageError(f"Download failed with status {res.status_code}")
     return res.content
+
+def download_url(bucket, path, filename, expires_in=300):
+    """A signed link that makes the browser SAVE the file under `filename` (Content-Disposition)."""
+    from urllib.parse import quote
+
+    url = signed_url(bucket, path, expires_in=expires_in)
+    sep = "&" if "?" in url else "?"
+    return f"{url}{sep}download={quote(filename, safe='')}"
