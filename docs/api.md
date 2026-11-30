@@ -259,3 +259,14 @@ Another user's id, a FAILED generation, or one without audio returns 404. Storag
 - A voice name with no Latin letters (for example Urdu) becomes `audio_<date>.wav`.
 - Format: WAV, 16-bit mono 24 kHz. No MP3 yet.
 - The link is created when the user presses Download. It is not stored or logged.
+
+### GET /api/dashboard/ (Phase 34)
+Private, own data only, read only. One call returns:
+`voices` (total, approved), `generations` (total, completed, failed, active), `usage`
+(characters, seconds), `recent` (the 5 newest generations, same fields as History) and `credits`
+(always null until the credits system exists).
+
+- `generations` counts what is still in History. `usage` is read from usage records, which are kept
+  when a generation is deleted, so after a delete the two numbers can differ on purpose.
+- Four database queries in total (a test enforces this).
+- No rate limit: it is a read-only call made once per page load.
