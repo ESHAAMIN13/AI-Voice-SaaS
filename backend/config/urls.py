@@ -35,5 +35,6 @@ urlpatterns = [
     path("api/", include("apps.admin_panel.urls")),
     path("api/", include("apps.voices.urls")),
     path("api/", include("apps.generations.urls")),
+    path("api/", include("apps.usage.urls")),
 ]
 
