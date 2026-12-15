@@ -12,6 +12,7 @@ class Generation(BaseModel):
         PROCESSING = "PROCESSING", "Processing"
         COMPLETED = "COMPLETED", "Completed"
         FAILED = "FAILED", "Failed"
+        WAITING_CREDITS = "WAITING_CREDITS", "Waiting for credits"
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="generations"
@@ -28,7 +29,7 @@ class Generation(BaseModel):
     language = models.CharField(max_length=10)  # "en", "hi", "ur"... validated in code
     input_text = models.TextField()
     char_count = models.PositiveIntegerField()
-    status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.PENDING)
     # Safe message for the user. Technical details go to server logs only.
     error_message = models.CharField(max_length=255, blank=True)
     started_at = models.DateTimeField(null=True, blank=True)

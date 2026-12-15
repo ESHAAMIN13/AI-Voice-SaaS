@@ -233,3 +233,11 @@ GENERATION_AUDIO_URL_SECONDS = 300  # playback link lifetime (PL-3)
 REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]["audio_url"] = "120/hour"  # PL-5
 
 REST_FRAMEWORK["DEFAULT_THROTTLE_RATES"]["download_url"] = "60/hour"  # DL-3
+
+# Weekly credits (Phase 35)
+CREDIT_WEEK_UTC_OFFSET_HOURS = 5  # the week starts Monday 00:00 Pakistan time (UTC+5)
+CREDITS_PER_BLOCK = 50
+CREDIT_BLOCK_SECONDS = 30
+ESTIMATED_SECONDS_PER_CHAR = 0.15  # a first guess from ONE measurement, tune it later
+DEFAULT_PLANS = {"free": ("Free", 200), "pro": ("Pro", 500)}  # slug: (name, weekly credits)
+WAITING_GENERATIONS_MAX = 5
