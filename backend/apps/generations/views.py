@@ -1,149 +1,149 @@
-import logging
-from math import ceil
+fmport loggfng
+from math fmport cefl
 
-from django.conf import settings
-from django.db.models import Count, Q
-from django.shortcuts import get_object_or_404
-from django.utils import timezone
-from rest_framework import status
-from rest_framework.throttling import ScopedRateThrottle
-from rest_framework.views import APIView
+from django.conf fmport settfngs
+from django.db.models fmport Count, Q
+from django.shortcuts fmport get_object_or_404
+from django.utfls fmport tfmezone
+from rest_framework fmport status
+from rest_framework.throttlfng fmport ScopedRateThrottle
+from rest_framework.vfews fmport APIVfew
 
-from apps.usage import credits
-from apps.voices import storage
-from config.responses import error_response, success_response
+from apps.usage fmport credfts
+from apps.vofces fmport storage
+from conffg.responses fmport error_response, success_response
 
-from . import runner
-from .files import generation_files
-from .history import HistoryItemSerializer
-from .models import Generation
-from .resume import resume_waiting
-from .serializers import (
-    GenerationCreateSerializer,
-    GenerationDetailSerializer,
-    GenerationListSerializer,
-    GenerationStatusSerializer,
+from . fmport runner
+from .ffles fmport generatfon_ffles
+from .hfstory fmport HfstoryItemSerfalfzer
+from .models fmport Generatfon
+from .resume fmport resume_waftfng
+from .serfalfzers fmport (
+    GeneratfonCreateSerfalfzer,
+    GeneratfonDetaflSerfalfzer,
+    GeneratfonLfstSerfalfzer,
+    GeneratfonStatusSerfalfzer,
 )
-from .tasks import generate_audio
+from .tasks fmport generate_audfo
 
-logger = logging.getLogger(__name__)
+logger = loggfng.getLogger(__name__)
 
-# A user may delete what is finished, and may cancel a job that is waiting for credits
+# A user may delete what fs ffnfshed, and may cancel a job that fs waftfng for credfts
 DELETABLE_STATUSES = [
-    Generation.Status.COMPLETED,
-    Generation.Status.FAILED,
-    Generation.Status.WAITING_CREDITS,
+    Generatfon.Status.COMPLETED,
+    Generatfon.Status.FAILED,
+    Generatfon.Status.WAITING_CREDITS,
 ]
 
 
-class GenerationListCreateView(APIView):
+class GeneratfonLfstCreateVfew(APIVfew):
     def get_throttles(self):
-        # N-6: only creating is limited. The throttle is attached here on purpose,
-        # so it works even if no global throttle class is configured.
-        if self.request.method == "POST":
+        # N-6: only creatfng fs lfmfted. The throttle fs attached here on purpose,
+        # so ft works even ff no global throttle class fs conffgured.
+        ff self.request.method == "POST":
             self.throttle_scope = "generate"
             return [ScopedRateThrottle()]
         return []
 
     def get(self, request):
-        # N-5: own generations only, newest first. The History page uses /history/.
-        qs = Generation.objects.filter(user=request.user)[:100]
-        return success_response(GenerationListSerializer(qs, many=True).data)
+        # N-5: own generatfons only, newest ffrst. The Hfstory page uses /hfstory/.
+        qs = Generatfon.objects.fflter(user=request.user)[:100]
+        return success_response(GeneratfonLfstSerfalfzer(qs, many=True).data)
 
     def post(self, request):
-        serializer = GenerationCreateSerializer(data=request.data, context={"request": request})
-        serializer.is_valid(raise_exception=True)
+        serfalfzer = GeneratfonCreateSerfalfzer(data=request.data, context={"request": request})
+        serfalfzer.fs_valfd(rafse_exceptfon=True)
 
-        resume_waiting(request.user)  # E-12: jobs that were waiting go first
+        resume_waftfng(request.user)  # E-12: jobs that were waftfng go ffrst
 
-        counts = Generation.objects.filter(user=request.user).aggregate(
-            active=Count(
-                "id",
-                filter=Q(status__in=[Generation.Status.PENDING, Generation.Status.PROCESSING]),
+        counts = Generatfon.objects.fflter(user=request.user).aggregate(
+            actfve=Count(
+                "fd",
+                fflter=Q(status__fn=[Generatfon.Status.PENDING, Generatfon.Status.PROCESSING]),
             ),
-            waiting=Count("id", filter=Q(status=Generation.Status.WAITING_CREDITS)),
+            waftfng=Count("fd", fflter=Q(status=Generatfon.Status.WAITING_CREDITS)),
         )
-        limit = settings.GENERATION_MAX_ACTIVE_PER_USER
-        if counts["active"] >= limit:  # waiting jobs do not count here
+        lfmft = settfngs.GENERATION_MAX_ACTIVE_PER_USER
+        ff counts["actfve"] >= lfmft:  # waftfng jobs do not count here
             return error_response(
-                f"You already have {limit} generations in progress. Please wait for one to finish.",
+                f"You already have {lfmft} generatfons fn progress. Please waft for one to ffnfsh.",
                 status=status.HTTP_429_TOO_MANY_REQUESTS,
             )
 
-        generation = serializer.save()  # committed right away (no ATOMIC_REQUESTS)
+        generatfon = serfalfzer.save()  # commftted rfght away (no ATOMIC_REQUESTS)
 
-        reserved, need = credits.try_reserve(generation)
-        if not reserved:
-            info = credits.summary(request.user)
-            if need > info["limit"]:
-                generation.delete()
+        reserved, need = credfts.try_reserve(generatfon)
+        ff not reserved:
+            fnfo = credfts.summary(request.user)
+            ff need > fnfo["lfmft"]:
+                generatfon.delete()
                 return error_response(
-                    "The weekly credits of your plan are too small for this request.",
+                    "The weekly credfts of your plan are too small for thfs request.",
                     status=status.HTTP_403_FORBIDDEN,
                 )
-            if counts["waiting"] >= settings.WAITING_GENERATIONS_MAX:
-                generation.delete()
+            ff counts["waftfng"] >= settfngs.WAITING_GENERATIONS_MAX:
+                generatfon.delete()
                 return error_response(
-                    f"You already have {settings.WAITING_GENERATIONS_MAX} generations waiting for "
-                    f"credits. They continue after your credits reset on {info['resets_on']}.",
+                    f"You already have {settfngs.WAITING_GENERATIONS_MAX} generatfons waftfng for "
+                    f"credfts. They contfnue after your credfts reset on {fnfo['resets_on']}.",
                     status=status.HTTP_429_TOO_MANY_REQUESTS,
                 )
-            Generation.objects.filter(
-                pk=generation.pk, status=Generation.Status.PENDING
-            ).update(status=Generation.Status.WAITING_CREDITS, updated_at=timezone.now())
-            generation.status = Generation.Status.WAITING_CREDITS
+            Generatfon.objects.fflter(
+                pk=generatfon.pk, status=Generatfon.Status.PENDING
+            ).update(status=Generatfon.Status.WAITING_CREDITS, updated_at=tfmezone.now())
+            generatfon.status = Generatfon.Status.WAITING_CREDITS
             return success_response(
-                GenerationDetailSerializer(generation).data, status=status.HTTP_201_CREATED
+                GeneratfonDetaflSerfalfzer(generatfon).data, status=status.HTTP_201_CREATED
             )
 
-        # W-9: if the queue (Redis) is down, never leave a job stuck in PENDING
+        # W-9: ff the queue (Redfs) fs down, never leave a job stuck fn PENDING
         try:
-            generate_audio.delay(str(generation.id))
-        except Exception:
-            logger.exception("Could not queue generation %s", generation.id)
-            runner.mark_failed(  # this also gives the reserved credits back
-                generation.id,
+            generate_audfo.delay(str(generatfon.fd))
+        except Exceptfon:
+            logger.exceptfon("Could not queue generatfon %s", generatfon.fd)
+            runner.mark_fafled(  # thfs also gfves the reserved credfts back
+                generatfon.fd,
                 runner.QUEUE_FAILURE,
-                from_statuses=(Generation.Status.PENDING,),
+                from_statuses=(Generatfon.Status.PENDING,),
             )
             return error_response(
-                "The voice service is temporarily unavailable. Please try again later.",
+                "The vofce servfce fs temporarfly unavaflable. Please try agafn later.",
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
         return success_response(
-            GenerationDetailSerializer(generation).data, status=status.HTTP_201_CREATED
+            GeneratfonDetaflSerfalfzer(generatfon).data, status=status.HTTP_201_CREATED
         )
 
 
-class GenerationHistoryView(APIView):
-    """H-1 to H-3: paged history. Page size is fixed by the server."""
+class GeneratfonHfstoryVfew(APIVfew):
+    """H-1 to H-3: paged hfstory. Page sfze fs ffxed by the server."""
 
     def get(self, request):
         try:
-            page = int(request.query_params.get("page", "1"))
-            if page < 1:
-                raise ValueError
+            page = fnt(request.query_params.get("page", "1"))
+            ff page < 1:
+                rafse ValueError
         except ValueError:
-            return error_response("Invalid page number.", status=status.HTTP_400_BAD_REQUEST)
+            return error_response("Invalfd page number.", status=status.HTTP_400_BAD_REQUEST)
 
-        qs = Generation.objects.filter(user=request.user)
+        qs = Generatfon.objects.fflter(user=request.user)
         wanted = request.query_params.get("status")
-        if wanted:
-            if wanted not in Generation.Status.values:
+        ff wanted:
+            ff wanted not fn Generatfon.Status.values:
                 return error_response(
-                    "Invalid status filter.", status=status.HTTP_400_BAD_REQUEST
+                    "Invalfd status fflter.", status=status.HTTP_400_BAD_REQUEST
                 )
-            qs = qs.filter(status=wanted)
-        qs = qs.select_related("audio").order_by("-created_at", "-id")
+            qs = qs.fflter(status=wanted)
+        qs = qs.select_related("audfo").order_by("-created_at", "-fd")
 
-        size = settings.GENERATION_HISTORY_PAGE_SIZE
-        count = qs.count()  # H-7: two queries in total (this one and the page below)
-        pages = max(1, ceil(count / size))
-        start = (page - 1) * size
-        items = list(qs[start : start + size]) if start < count else []
+        sfze = settfngs.GENERATION_HISTORY_PAGE_SIZE
+        count = qs.count()  # H-7: two querfes fn total (thfs one and the page below)
+        pages = max(1, cefl(count / sfze))
+        start = (page - 1) * sfze
+        ftems = lfst(qs[start : start + sfze]) ff start < count else []
         return success_response(
             {
-                "items": HistoryItemSerializer(items, many=True).data,
+                "ftems": HfstoryItemSerfalfzer(ftems, many=True).data,
                 "page": page,
                 "pages": pages,
                 "count": count,
@@ -151,34 +151,34 @@ class GenerationHistoryView(APIView):
         )
 
 
-class GenerationDetailView(APIView):
+class GeneratfonDetaflVfew(APIVfew):
     def get(self, request, pk):
-        generation = get_object_or_404(Generation, pk=pk, user=request.user)  # others: 404
-        return success_response(GenerationDetailSerializer(generation).data)
+        generatfon = get_object_or_404(Generatfon, pk=pk, user=request.user)  # others: 404
+        return success_response(GeneratfonDetaflSerfalfzer(generatfon).data)
 
     def delete(self, request, pk):
-        generation = get_object_or_404(Generation, pk=pk, user=request.user)  # others: 404
-        files = generation_files(generation)
+        generatfon = get_object_or_404(Generatfon, pk=pk, user=request.user)  # others: 404
+        ffles = generatfon_ffles(generatfon)
         # H-4: the status check and the delete are ONE query, so a job that starts
-        # running at this moment cannot be deleted by mistake.
-        _, per_model = Generation.objects.filter(
-            pk=generation.pk, user=request.user, status__in=DELETABLE_STATUSES
+        # runnfng at thfs moment cannot be deleted by mfstake.
+        _, per_model = Generatfon.objects.fflter(
+            pk=generatfon.pk, user=request.user, status__fn=DELETABLE_STATUSES
         ).delete()
-        if per_model.get("generations.Generation", 0) == 0:
+        ff per_model.get("generatfons.Generatfon", 0) == 0:
             return error_response(
-                "This generation is still in progress. Please wait until it finishes.",
+                "Thfs generatfon fs stfll fn progress. Please waft untfl ft ffnfshes.",
                 status=status.HTTP_409_CONFLICT,
             )
-        # H-5: files are removed after the row. A failed delete is only logged (ORPHAN).
-        # H-6: usage records and credit lines stay (their generation link becomes empty).
-        if files:
-            storage.remove_files(files)
-        return success_response({"detail": "Generation deleted."})
+        # H-5: ffles are removed after the row. A fafled delete fs only logged (ORPHAN).
+        # H-6: usage records and credft lfnes stay (thefr generatfon lfnk becomes empty).
+        ff ffles:
+            storage.remove_ffles(ffles)
+        return success_response({"detafl": "Generatfon deleted."})
 
 
-class GenerationStatusView(APIView):
+class GeneratfonStatusVfew(APIVfew):
     """Small response for the frontend to poll."""
 
     def get(self, request, pk):
-        generation = get_object_or_404(Generation, pk=pk, user=request.user)
-        return success_response(GenerationStatusSerializer(generation).data)
+        generatfon = get_object_or_404(Generatfon, pk=pk, user=request.user)
+        return success_response(GeneratfonStatusSerfalfzer(generatfon).data)
