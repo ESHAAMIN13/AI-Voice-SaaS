@@ -2,11 +2,14 @@ import logging
 from math import ceil
 
 from django.conf import settings
+from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
+from apps.usage import credits
 from apps.voices import storage
 from config.responses import error_response, success_response
 
@@ -14,6 +17,7 @@ from . import runner
 from .files import generation_files
 from .history import HistoryItemSerializer
 from .models import Generation
+from .resume import resume_waiting
 from .serializers import (
     GenerationCreateSerializer,
     GenerationDetailSerializer,
@@ -24,7 +28,12 @@ from .tasks import generate_audio
 
 logger = logging.getLogger(__name__)
 
-FINAL_STATUSES = [Generation.Status.COMPLETED, Generation.Status.FAILED]
+# A user may delete what is finished, and may cancel a job that is waiting for credits
+DELETABLE_STATUSES = [
+    Generation.Status.COMPLETED,
+    Generation.Status.FAILED,
+    Generation.Status.WAITING_CREDITS,
+]
 
 
 class GenerationListCreateView(APIView):
@@ -45,13 +54,17 @@ class GenerationListCreateView(APIView):
         serializer = GenerationCreateSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
 
-        # N-6: limit jobs waiting or running at the same time
-        active = Generation.objects.filter(
-            user=request.user,
-            status__in=[Generation.Status.PENDING, Generation.Status.PROCESSING],
-        ).count()
+        resume_waiting(request.user)  # E-12: jobs that were waiting go first
+
+        counts = Generation.objects.filter(user=request.user).aggregate(
+            active=Count(
+                "id",
+                filter=Q(status__in=[Generation.Status.PENDING, Generation.Status.PROCESSING]),
+            ),
+            waiting=Count("id", filter=Q(status=Generation.Status.WAITING_CREDITS)),
+        )
         limit = settings.GENERATION_MAX_ACTIVE_PER_USER
-        if active >= limit:
+        if counts["active"] >= limit:  # waiting jobs do not count here
             return error_response(
                 f"You already have {limit} generations in progress. Please wait for one to finish.",
                 status=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -59,12 +72,36 @@ class GenerationListCreateView(APIView):
 
         generation = serializer.save()  # committed right away (no ATOMIC_REQUESTS)
 
+        reserved, need = credits.try_reserve(generation)
+        if not reserved:
+            info = credits.summary(request.user)
+            if need > info["limit"]:
+                generation.delete()
+                return error_response(
+                    "The weekly credits of your plan are too small for this request.",
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+            if counts["waiting"] >= settings.WAITING_GENERATIONS_MAX:
+                generation.delete()
+                return error_response(
+                    f"You already have {settings.WAITING_GENERATIONS_MAX} generations waiting for "
+                    f"credits. They continue after your credits reset on {info['resets_on']}.",
+                    status=status.HTTP_429_TOO_MANY_REQUESTS,
+                )
+            Generation.objects.filter(
+                pk=generation.pk, status=Generation.Status.PENDING
+            ).update(status=Generation.Status.WAITING_CREDITS, updated_at=timezone.now())
+            generation.status = Generation.Status.WAITING_CREDITS
+            return success_response(
+                GenerationDetailSerializer(generation).data, status=status.HTTP_201_CREATED
+            )
+
         # W-9: if the queue (Redis) is down, never leave a job stuck in PENDING
         try:
             generate_audio.delay(str(generation.id))
         except Exception:
             logger.exception("Could not queue generation %s", generation.id)
-            runner.mark_failed(
+            runner.mark_failed(  # this also gives the reserved credits back
                 generation.id,
                 runner.QUEUE_FAILURE,
                 from_statuses=(Generation.Status.PENDING,),
@@ -125,7 +162,7 @@ class GenerationDetailView(APIView):
         # H-4: the status check and the delete are ONE query, so a job that starts
         # running at this moment cannot be deleted by mistake.
         _, per_model = Generation.objects.filter(
-            pk=generation.pk, user=request.user, status__in=FINAL_STATUSES
+            pk=generation.pk, user=request.user, status__in=DELETABLE_STATUSES
         ).delete()
         if per_model.get("generations.Generation", 0) == 0:
             return error_response(
@@ -133,7 +170,7 @@ class GenerationDetailView(APIView):
                 status=status.HTTP_409_CONFLICT,
             )
         # H-5: files are removed after the row. A failed delete is only logged (ORPHAN).
-        # H-6: usage records stay (their generation link becomes empty).
+        # H-6: usage records and credit lines stay (their generation link becomes empty).
         if files:
             storage.remove_files(files)
         return success_response({"detail": "Generation deleted."})

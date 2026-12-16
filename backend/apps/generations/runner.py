@@ -1,4 +1,4 @@
-"""The work of one generation job (Phase 28, audio output Phase 30).
+"""The work of one generation job (Phase 28, audio output Phase 30, credits Phase 35).
 
 No Celery in this file, so it is easy to test. The task in tasks.py only calls it.
 """
@@ -10,6 +10,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from apps.usage import credits
 from apps.usage.models import UsageRecord
 from apps.voices import storage
 from apps.voices.models import VoiceSample
@@ -37,20 +38,24 @@ def claim(generation_id):
 
 
 def release(generation_id):
-    """Put a claimed job back to PENDING (used before a retry)."""
+    """Put a claimed job back to PENDING (used before a retry). Its credits stay reserved."""
     Generation.objects.filter(pk=generation_id, status=Generation.Status.PROCESSING).update(
         status=Generation.Status.PENDING, started_at=None, updated_at=timezone.now()
     )
 
 
 def mark_failed(generation_id, message, from_statuses=(Generation.Status.PROCESSING,)):
+    """Every failure goes through here, so the reserved credits always come back."""
     now = timezone.now()
-    return Generation.objects.filter(pk=generation_id, status__in=from_statuses).update(
+    updated = Generation.objects.filter(pk=generation_id, status__in=from_statuses).update(
         status=Generation.Status.FAILED,
         error_message=message[:255],
         finished_at=now,
         updated_at=now,
     )
+    if updated:
+        credits.release_reservation(generation_id)
+    return updated
 
 
 def run_generation(generation_id, engine=None):
@@ -115,6 +120,8 @@ def run_generation(generation_id, engine=None):
                 unit_type=UsageRecord.UnitType.SECONDS,
                 amount=meta["duration_sec"],
             )
+            # Phase 35: charge the REAL length and give back the rest of the reservation
+            credits.charge_for_generation(generation, meta["duration_sec"])
         return "completed"
     except TTSBusyError:
         release(generation_id)

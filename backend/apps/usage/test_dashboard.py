@@ -1,12 +1,17 @@
 from datetime import timedelta
 
+from django.test.utils import CaptureQueriesContext
+from django.db import connection
 from django.urls import reverse
 from django.utils import timezone
 
+from apps.accounts.models import User
 from apps.generations.models import Generation
 from apps.generations.test_history import HistoryTestBase
 from apps.voices.models import VoiceProfile
 
+from . import credits
+from .models import CreditTransaction as Tx
 from .models import UsageRecord
 
 
@@ -18,16 +23,20 @@ class DashboardTests(HistoryTestBase):
         self.client.force_authenticate(user=None)
         self.assertEqual(self.get().status_code, 401)
 
-    def test_empty_account_shows_zeros_and_no_credits(self):
+    def test_empty_account_shows_zeros_and_the_free_plan_credits(self):
         self.client.force_authenticate(user=self.bob)
         data = self.get().json()["data"]
         self.assertEqual(data["voices"], {"total": 0, "approved": 0})
         self.assertEqual(
-            data["generations"], {"total": 0, "completed": 0, "failed": 0, "active": 0}
+            data["generations"],
+            {"total": 0, "completed": 0, "failed": 0, "active": 0, "waiting": 0},
         )
         self.assertEqual(data["usage"], {"characters": 0, "seconds": 0.0})
         self.assertEqual(data["recent"], [])
-        self.assertIsNone(data["credits"])
+        info = data["credits"]
+        self.assertEqual((info["limit"], info["used"], info["reserved"], info["available"]), (200, 0, 0, 200))
+        self.assertEqual(info["plan"]["slug"], "free")
+        self.assertFalse(info["unlimited"])
 
     def test_counts(self):
         self.make_voice(self.alice, name="Pending voice", status=VoiceProfile.Status.PENDING)
@@ -36,8 +45,18 @@ class DashboardTests(HistoryTestBase):
         data = self.get().json()["data"]
         self.assertEqual(data["voices"], {"total": 2, "approved": 1})
         self.assertEqual(
-            data["generations"], {"total": 5, "completed": 2, "failed": 1, "active": 2}
+            data["generations"],
+            {"total": 5, "completed": 2, "failed": 1, "active": 2, "waiting": 0},
         )
+
+    def test_a_job_waiting_for_credits_is_counted_when_there_are_no_credits(self):
+        Tx.objects.create(
+            user=self.alice, period_start=credits.current_period(), kind="ADJUST", amount=-200
+        )
+        self.make_generation(status="WAITING_CREDITS")
+        data = self.get().json()["data"]
+        self.assertEqual(data["generations"]["waiting"], 1)
+        self.assertEqual(data["credits"]["available"], 0)
 
     def test_only_own_data_is_counted(self):
         self.make_generation(user=self.bob, status="COMPLETED")
@@ -85,8 +104,19 @@ class DashboardTests(HistoryTestBase):
         self.assertNotIn("input_text", item)
         self.assertEqual((item["has_audio"], item["duration_sec"]), (True, 2.5))
 
-    def test_dashboard_uses_four_queries(self):
-        for _ in range(3):
-            self.make_generation(audio=True)
-        with self.assertNumQueries(4):
+    def test_admin_sees_unlimited_credits(self):
+        admin = User.objects.create_superuser(email="admin@example.com", password="StrongPass#2026x")
+        self.client.force_authenticate(user=admin)
+        self.assertEqual(self.get().json()["data"]["credits"], {"unlimited": True})
+
+    def test_the_number_of_queries_does_not_grow_with_the_number_of_generations(self):
+        self.get()  # first call creates the plan, subscription and weekly grant
+        self.make_generation(audio=True)
+        with CaptureQueriesContext(connection) as one:
             self.assertEqual(self.get().status_code, 200)
+        for _ in range(5):
+            self.make_generation(audio=True)
+        with CaptureQueriesContext(connection) as six:
+            self.assertEqual(self.get().status_code, 200)
+        self.assertEqual(len(one), len(six))
+        self.assertLessEqual(len(six), 16)

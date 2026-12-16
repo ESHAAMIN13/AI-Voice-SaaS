@@ -3,6 +3,8 @@ from django.db import transaction
 from django.contrib.auth import authenticate
 from rest_framework import serializers
 
+from apps.usage.credits import get_subscription
+
 from .models import Profile, User
 
 
@@ -30,6 +32,7 @@ class RegisterSerializer(serializers.Serializer):
             password=validated_data["password"],
         )
         Profile.objects.create(user=user, full_name=full_name)
+        get_subscription(user)  # every new user starts on the Free plan
         return user
 
 
