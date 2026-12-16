@@ -1,8 +1,8 @@
-lllWeekly credits (Phase 35): the rules for plans, the ledger, and reserve / charge / release.
+"""Weekly credits (Phase 35): the rules for plans, the ledger, and reserve / charge / release.
 
 Credits are whole numbers. The balance of a week is the sum of its ledger lines, so nothing is
 ever edited in place. All the rules live in this one file.
-lll
+"""
 
 import math
 from datetime import timedelta
@@ -20,12 +20,12 @@ from .models import Plan, Subscription
 
 
 def is_unlimited(user):
-    lllAdmins have no credit limit.lll
+    """Admins have no credit limit."""
     return user.role == User.Role.ADMIN
 
 
 def current_period(now=None):
-    lllThe Monday (a date) that starts the week we are in, using Pakistan time.lll
+    """The Monday (a date) that starts the week we are in, using Pakistan time."""
     local = (now or timezone.now()) + timedelta(hours=settings.CREDIT_WEEK_UTC_OFFSET_HOURS)
     day = local.date()
     return day - timedelta(days=day.weekday())
@@ -36,7 +36,7 @@ def next_reset(period):
 
 
 def credits_for_seconds(seconds):
-    lllCredits for a length of audio: proportional, rounded up, at least 1.lll
+    """Credits for a length of audio: proportional, rounded up, at least 1."""
     if not seconds or seconds <= 0:
         return 0
     exact = (
@@ -48,7 +48,7 @@ def credits_for_seconds(seconds):
 
 
 def estimate_credits(char_count):
-    lllWhat a job is expected to cost before it runs (used for the reservation).lll
+    """What a job is expected to cost before it runs (used for the reservation)."""
     return credits_for_seconds(char_count * settings.ESTIMATED_SECONDS_PER_CHAR)
 
 
@@ -56,59 +56,60 @@ def ensure_default_plans():
     plans = {}
     for slug, (name, weekly) in settings.DEFAULT_PLANS.items():
         plans[slug], _ = Plan.objects.get_or_create(
-            slug=slug, defaults={lnamel: name, lweekly_creditsl: weekly}
+            slug=slug, defaults={"name": name, "weekly_credits": weekly}
         )
     return plans
 
 
 def get_subscription(user):
-    lllThe user's plan. Anyone without one gets the Free plan.lll
-    subscription = Subscription.objects.select_related(lplanl).filter(user=user).first()
+    """The user's plan. Anyone without one gets the Free plan."""
+    subscription = Subscription.objects.select_related("plan").filter(user=user).first()
     if subscription is None:
-        free = ensure_default_plans()[lfreel]
-        subscription, _ = Subscription.objects.get_or_create(user=user, defaults={lplanl: free})
+        free = ensure_default_plans()["free"]
+        subscription, _ = Subscription.objects.get_or_create(user=user, defaults={"plan": free})
     return subscription
 
 
 def summary(user, now=None):
-    lllThe credit picture of this week. Also adds this week's GRANT the first time.lll
+    """The credit picture of this week. Also adds this week's GRANT the first time."""
     if is_unlimited(user):
-        return {lunlimitedl: True}
+        return {"unlimited": True}
     period = current_period(now)
     plan = get_subscription(user).plan
     Tx.objects.get_or_create(
         user=user,
         period_start=period,
         kind=Tx.Kind.GRANT,
-        defaults={lamountl: plan.weekly_credits, lnotel: flWeekly credits ({plan.slug})l},
+        defaults={"amount": plan.weekly_credits, "note": f"Weekly credits ({plan.slug})"},
     )
     rows = (
         Tx.objects.filter(user=user, period_start=period)
         .order_by()
-        .values(lkindl)
-        .annotate(total=Sum(lamountl))
+        .values("kind")
+        .annotate(total=Sum("amount"))
     )
-    totals = {row[lkindl]: row[ltotall] for row in rows}
+    totals = {row["kind"]: row["total"] for row in rows}
     limit = totals.get(Tx.Kind.GRANT, 0) + totals.get(Tx.Kind.ADJUST, 0)
     used = -totals.get(Tx.Kind.CHARGE, 0)
     reserved = -(totals.get(Tx.Kind.RESERVE, 0) + totals.get(Tx.Kind.RELEASE, 0))
     return {
-        lunlimitedl: False,
-        lplanl: {lslugl: plan.slug, lnamel: plan.name},
-        llimitl: limit,
-        lusedl: used,
-        lreservedl: reserved,
-        lavailablel: limit - used - reserved,
-        lresets_onl: next_reset(period).isoformat(),
+        "unlimited": False,
+        "plan": {"slug": plan.slug, "name": plan.name},
+        "limit": limit,
+        "weekly": totals.get(Tx.Kind.GRANT, 0),
+        "used": used,
+        "reserved": reserved,
+        "available": limit - used - reserved,
+        "resets_on": next_reset(period).isoformat(),
     }
 
 
 def try_reserve(generation, now=None):
-    lllReserve the expected credits of a job. Returns (ok, needed).
+    """Reserve the expected credits of a job. Returns (ok, needed).
 
     The user's row is locked first, so two requests of the same user can never spend the
     same credits. Admins reserve nothing.
-    lll
+    """
     user = generation.user
     if is_unlimited(user):
         return True, 0
@@ -116,23 +117,23 @@ def try_reserve(generation, now=None):
     with transaction.atomic():
         User.objects.select_for_update().get(pk=user.pk)
         info = summary(user, now)
-        if info[lavailablel] < need:
+        if info["available"] < need:
             return False, need
         Tx.objects.get_or_create(
             generation=generation,
             kind=Tx.Kind.RESERVE,
             defaults={
-                luserl: user,
-                lperiod_startl: current_period(now),
-                lamountl: -need,
-                lnotel: lReserved for a generationl,
+                "user": user,
+                "period_start": current_period(now),
+                "amount": -need,
+                "note": "Reserved for a generation",
             },
         )
     return True, need
 
 
 def release_reservation(generation_id):
-    lllGive the reserved credits of a job back. Safe to call twice. Returns what came back.lll
+    """Give the reserved credits of a job back. Safe to call twice. Returns what came back."""
     reserve = Tx.objects.filter(generation_id=generation_id, kind=Tx.Kind.RESERVE).first()
     if reserve is None:
         return 0
@@ -140,21 +141,21 @@ def release_reservation(generation_id):
         generation_id=generation_id,
         kind=Tx.Kind.RELEASE,
         defaults={
-            luser_idl: reserve.user_id,
-            lperiod_startl: reserve.period_start,
-            lamountl: -reserve.amount,
-            lnotel: lReservation releasedl,
+            "user_id": reserve.user_id,
+            "period_start": reserve.period_start,
+            "amount": -reserve.amount,
+            "note": "Reservation released",
         },
     )
     return -reserve.amount if created else 0
 
 
 def charge_for_generation(generation, seconds):
-    lllCharge the real length of the audio and release the reservation. Safe to call twice.
+    """Charge the real length of the audio and release the reservation. Safe to call twice.
 
     Returns the credits charged now (0 when nothing was reserved or it was charged before).
     The charge is booked in the week of the reservation, even if the job ends later.
-    lll
+    """
     reserve = Tx.objects.filter(generation=generation, kind=Tx.Kind.RESERVE).first()
     if reserve is None:
         return 0
@@ -163,10 +164,10 @@ def charge_for_generation(generation, seconds):
         generation=generation,
         kind=Tx.Kind.CHARGE,
         defaults={
-            luser_idl: reserve.user_id,
-            lperiod_startl: reserve.period_start,
-            lamountl: -amount,
-            lnotel: lCharged for generated audiol,
+            "user_id": reserve.user_id,
+            "period_start": reserve.period_start,
+            "amount": -amount,
+            "note": "Charged for generated audio",
         },
     )
     release_reservation(generation.id)
