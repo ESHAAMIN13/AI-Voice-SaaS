@@ -75,7 +75,7 @@ class GenerationListCreateView(APIView):
         reserved, need = credits.try_reserve(generation)
         if not reserved:
             info = credits.summary(request.user)
-            if need > info["limit"]:
+            if need > info["weekly"]:
                 generation.delete()
                 return error_response(
                     "The weekly credits of your plan are too small for this request.",
