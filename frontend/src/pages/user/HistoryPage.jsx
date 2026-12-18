@@ -9,6 +9,7 @@ const STATUS = {
   PROCESSING: { label: 'Creating', style: 'bg-blue-100 text-blue-700' },
   COMPLETED: { label: 'Ready', style: 'bg-green-100 text-green-700' },
   FAILED: { label: 'Failed', style: 'bg-red-100 text-red-700' },
+  WAITING_CREDITS: { label: 'Waiting for credits', style: 'bg-amber-100 text-amber-700' },
 }
 const FILTERS = [
   { value: '', label: 'All' },
@@ -16,6 +17,7 @@ const FILTERS = [
   { value: 'FAILED', label: 'Failed' },
   { value: 'PENDING', label: 'Waiting' },
   { value: 'PROCESSING', label: 'Creating' },
+  { value: 'WAITING_CREDITS', label: 'Waiting for credits' },
 ]
 
 function formatDate(iso) {
@@ -128,7 +130,7 @@ export default function HistoryPage() {
                   <span className={`rounded-full px-2 py-1 text-xs font-medium ${s.style}`}>
                     {s.label}
                   </span>
-                  {(g.status === 'COMPLETED' || g.status === 'FAILED') && (
+                  {(g.status === 'COMPLETED' || g.status === 'FAILED' || g.status === 'WAITING_CREDITS') && (
                     <button
                       onClick={() => handleDelete(g)}
                       disabled={deletingId === g.id}

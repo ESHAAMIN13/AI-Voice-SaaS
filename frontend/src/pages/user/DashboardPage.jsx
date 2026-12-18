@@ -10,6 +10,7 @@ const STATUS = {
   PROCESSING: { label: 'Creating', style: 'bg-blue-100 text-blue-700' },
   COMPLETED: { label: 'Ready', style: 'bg-green-100 text-green-700' },
   FAILED: { label: 'Failed', style: 'bg-red-100 text-red-700' },
+  WAITING_CREDITS: { label: 'Waiting for credits', style: 'bg-amber-100 text-amber-700' },
 }
 
 function StatCard({ icon: Icon, label, value, note }) {
@@ -25,6 +26,15 @@ function StatCard({ icon: Icon, label, value, note }) {
       </div>
     </div>
   )
+}
+
+function creditsValue(c) {
+  return c.unlimited ? 'Unlimited' : `${c.available} / ${c.limit}`
+}
+
+function creditsNote(c) {
+  if (c.unlimited) return 'Admin account'
+  return `${c.plan.name} plan - resets Monday ${c.resets_on}`
 }
 
 export default function DashboardPage() {
@@ -57,6 +67,7 @@ export default function DashboardPage() {
   }
 
   const active = data ? data.generations.active : 0
+  const waiting = data ? data.generations.waiting : 0
 
   return (
     <div className="flex flex-col gap-6">
@@ -96,15 +107,25 @@ export default function DashboardPage() {
               icon={AudioLines}
               label="Generated audio"
               value={data.generations.completed}
-              note={active > 0 ? `${active} in progress` : `${data.generations.failed} failed`}
+              note={
+                active > 0
+                  ? `${active} in progress`
+                  : waiting > 0
+                    ? `${waiting} waiting for credits`
+                    : `${data.generations.failed} failed`
+              }
             />
             <StatCard
               icon={Coins}
-              label="Credits"
-              value={data.credits === null ? 'Not set up yet' : data.credits}
-              note={`Used so far: ${data.usage.characters} characters, ${data.usage.seconds} s of audio`}
+              label="Weekly credits"
+              value={creditsValue(data.credits)}
+              note={creditsNote(data.credits)}
             />
           </div>
+
+          <p className="text-xs text-slate-500">
+            Total used so far: {data.usage.characters} characters, {data.usage.seconds} s of audio.
+          </p>
 
           <section className="rounded-2xl bg-white p-4 shadow">
             <div className="flex items-center justify-between">

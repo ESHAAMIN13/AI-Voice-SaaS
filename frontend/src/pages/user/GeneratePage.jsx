@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Sparkles } from 'lucide-react'
 import { createGeneration } from '../../services/generationService'
+import { fetchCredits } from '../../services/dashboardService'
 import { listVoices } from '../../services/voiceService'
 import { useGenerations } from '../../hooks/useGenerations'
 import AudioPlayer from '../../components/audio/AudioPlayer'
+import CreditsBar from '../../components/credits/CreditsBar'
 import { getErrorMessage } from '../../utils/apiError'
 
 const MAX_CHARS = 200 // same as the server (TTS_MAX_TEXT_CHARS)
@@ -12,7 +14,6 @@ const LANGUAGES = [
   { value: 'hi', label: 'Hindi' },
 ]
 
-// ST-4 and ST-5: honest labels
 const STATUS = {
   PENDING: { badge: 'Waiting', style: 'bg-slate-100 text-slate-700', note: 'Waiting in queue.' },
   PROCESSING: {
@@ -20,12 +21,13 @@ const STATUS = {
     style: 'bg-blue-100 text-blue-700',
     note: 'Creating audio. This can take a few minutes.',
   },
-  COMPLETED: {
-    badge: 'Ready',
-    style: 'bg-green-100 text-green-700',
-    note: 'Audio is ready.',
-  },
+  COMPLETED: { badge: 'Ready', style: 'bg-green-100 text-green-700', note: 'Audio is ready.' },
   FAILED: { badge: 'Failed', style: 'bg-red-100 text-red-700', note: '' },
+  WAITING_CREDITS: {
+    badge: 'Waiting for credits',
+    style: 'bg-amber-100 text-amber-700',
+    note: 'Not enough credits this week. It starts by itself after your credits reset.',
+  },
 }
 
 export default function GeneratePage() {
@@ -39,6 +41,10 @@ export default function GeneratePage() {
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [activeId, setActiveId] = useState(null)
+  const [credits, setCredits] = useState(null)
+  const [creditsTick, setCreditsTick] = useState(0)
+
+  const signature = items.map((g) => g.status).join(',')
 
   useEffect(() => {
     let cancelled = false
@@ -57,16 +63,40 @@ export default function GeneratePage() {
     }
   }, [])
 
+  // The balance is read again whenever a job changes status. Reading it also starts jobs
+  // that were waiting for credits, so the list is refreshed once if that happened.
+  useEffect(() => {
+    if (loading) return undefined
+    let cancelled = false
+    fetchCredits()
+      .then((c) => {
+        if (cancelled) return
+        setCredits(c)
+        if (c.waiting === 0 && signature.includes('WAITING_CREDITS')) refresh()
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [loading, signature, creditsTick, refresh])
+
   async function handleSubmit(e) {
     e.preventDefault()
     setMessage('')
     setError('')
     setSubmitting(true)
     try {
-      await createGeneration({ voiceProfile: voiceId, language, text })
-      setMessage('Request received. Waiting in queue.') // ST-6
+      const created = await createGeneration({ voiceProfile: voiceId, language, text })
+      setMessage(
+        created.status === 'WAITING_CREDITS'
+          ? `Not enough credits this week. It will start after your credits reset${
+              credits && credits.resets_on ? ` (Monday ${credits.resets_on})` : ''
+            }.`
+          : 'Request received. Waiting in queue.',
+      )
       setText('')
-      refresh() // starts polling, because the new job is PENDING
+      setCreditsTick((n) => n + 1)
+      refresh() // starts polling, because the new job is not finished
     } catch (err) {
       setError(getErrorMessage(err))
     } finally {
@@ -77,6 +107,8 @@ export default function GeneratePage() {
   return (
     <div className="flex flex-col gap-6">
       <h1 className="text-xl font-semibold text-slate-900">Generate</h1>
+
+      <CreditsBar credits={credits} />
 
       <form onSubmit={handleSubmit} className="flex max-w-lg flex-col gap-3 rounded-2xl bg-white p-4 shadow">
         {message && <p className="rounded-lg bg-green-50 p-3 text-sm text-green-700">{message}</p>}
@@ -157,7 +189,9 @@ export default function GeneratePage() {
                 <div className="min-w-0">
                   <p className="truncate text-sm text-slate-900">{g.text_preview}</p>
                   <p className="text-xs text-slate-500">{g.voice_name} - {g.language}</p>
-                  {g.status === 'COMPLETED' && <AudioPlayer generationId={g.id} activeId={activeId} onActivate={setActiveId} />}
+                  {g.status === 'COMPLETED' && (
+                    <AudioPlayer generationId={g.id} activeId={activeId} onActivate={setActiveId} />
+                  )}
                   {note && (
                     <p className={`text-xs ${g.status === 'FAILED' ? 'text-red-600' : 'text-slate-500'}`}>
                       {note}
